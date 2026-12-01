@@ -161,11 +161,6 @@ impl Parse for BackgroundRepeat {
     }
 }
 
-fn background_clip_border_area_enabled(context: &ParserContext) -> bool {
-    context.chrome_rules_enabled()
-        || crate::pref!("layout.css.background-clip.border-area.enabled")
-}
-
 /// The specified value of the `background-clip` and `mask-clip` properties.
 ///
 /// This is the union of the keywords both properties accept; each property restricts the set it
@@ -184,7 +179,6 @@ fn background_clip_border_area_enabled(context: &ParserContext) -> bool {
     PartialEq,
     SpecifiedValueInfo,
     ToComputedValue,
-    ToCss,
     ToResolvedValue,
     ToShmem,
     ToTyped,
@@ -209,12 +203,15 @@ pub enum BackgroundClip {
     #[cfg(feature = "gecko")]
     #[value_info(skip)]
     NoClip,
-    // TODO: text and border-area are supposed to combine in backgrounds-4...
-    #[cfg(feature = "gecko")]
     Text,
-    #[parse(condition = "background_clip_border_area_enabled")]
     #[value_info(skip)]
     BorderArea,
+    /// The `border-area text` combination from css-backgrounds-4. It is produced only by
+    /// [`BackgroundClip::parse_for_background`] (never by the single-keyword parser) and is
+    /// not a keyword of its own.
+    #[css(skip)]
+    #[value_info(skip)]
+    BorderAreaText,
 }
 
 bitflags! {
@@ -241,30 +238,68 @@ impl BackgroundClip {
             Self::ViewBox => ClipValidity::MASK,
             #[cfg(feature = "gecko")]
             Self::NoClip => ClipValidity::MASK,
-            #[cfg(feature = "gecko")]
             Self::Text => ClipValidity::BACKGROUND,
             Self::BorderArea => ClipValidity::BACKGROUND,
+            Self::BorderAreaText => ClipValidity::BACKGROUND,
         }
     }
 
     /// Parse the value of the `background-clip` property.
+    ///
+    /// The css-backgrounds-4 grammar is `<bg-clip> = <visual-box> | [ border-area || text ]`:
+    /// `border-area` and `text` combine into a single value whose painted area is their union
+    /// and that serializes in grammar order (`border-area text`).
     pub fn parse_for_background(
-        context: &ParserContext,
+        _context: &ParserContext,
         input: &mut Parser,
     ) -> Result<Self, ParseError> {
-        let clip = Self::parse(context, input)?;
+        let clip = Self::parse(input)?;
         if !clip.validity().intersects(ClipValidity::BACKGROUND) {
             return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
+        }
+        let pair = match clip {
+            Self::BorderArea => Some((Self::Text, Self::BorderAreaText)),
+            Self::Text => Some((Self::BorderArea, Self::BorderAreaText)),
+            _ => None,
+        };
+        if let Some((other, combined)) = pair {
+            if input.try_parse(|input| Self::parse(input)).ok() == Some(other) {
+                return Ok(combined);
+            }
         }
         Ok(clip)
     }
 
     /// Parse the value of the `mask-clip` property.
-    pub fn parse_for_mask(context: &ParserContext, input: &mut Parser) -> Result<Self, ParseError> {
-        let clip = Self::parse(context, input)?;
+    pub fn parse_for_mask(_context: &ParserContext, input: &mut Parser) -> Result<Self, ParseError> {
+        let clip = Self::parse(input)?;
         if !clip.validity().intersects(ClipValidity::MASK) {
             return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
         }
         Ok(clip)
+    }
+}
+
+impl ToCss for BackgroundClip {
+    fn to_css<W>(&self, dest: &mut CssWriter<W>) -> fmt::Result
+    where
+        W: Write,
+    {
+        match *self {
+            Self::BorderBox => dest.write_str("border-box"),
+            Self::PaddingBox => dest.write_str("padding-box"),
+            Self::ContentBox => dest.write_str("content-box"),
+            #[cfg(feature = "gecko")]
+            Self::FillBox => dest.write_str("fill-box"),
+            #[cfg(feature = "gecko")]
+            Self::StrokeBox => dest.write_str("stroke-box"),
+            #[cfg(feature = "gecko")]
+            Self::ViewBox => dest.write_str("view-box"),
+            #[cfg(feature = "gecko")]
+            Self::NoClip => dest.write_str("no-clip"),
+            Self::Text => dest.write_str("text"),
+            Self::BorderArea => dest.write_str("border-area"),
+            Self::BorderAreaText => dest.write_str("border-area text"),
+        }
     }
 }
