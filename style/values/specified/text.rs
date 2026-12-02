@@ -852,11 +852,15 @@ pub enum WordBreak {
     Normal,
     BreakAll,
     KeepAll,
+    /// Breaking is forbidden within "words", except at lexical word boundaries.
+    Manual,
+    /// Behaves as `normal`, but suppresses soft wrap opportunities within
+    /// detected phrases.
+    AutoPhrase,
     /// The break-word value, needed for compat.
     ///
     /// Specifying `word-break: break-word` makes `overflow-wrap` behave as
     /// `anywhere`, and `word-break` behave like `normal`.
-    #[cfg(feature = "gecko")]
     BreakWord,
 }
 
