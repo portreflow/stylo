@@ -161,11 +161,6 @@ impl Parse for BackgroundRepeat {
     }
 }
 
-fn background_clip_border_area_enabled(context: &ParserContext) -> bool {
-    context.chrome_rules_enabled()
-        || crate::pref!("layout.css.background-clip.border-area.enabled")
-}
-
 /// The specified value of the `background-clip` and `mask-clip` properties.
 ///
 /// This is the union of the keywords both properties accept; each property restricts the set it
@@ -209,10 +204,9 @@ pub enum BackgroundClip {
     #[cfg(feature = "gecko")]
     #[value_info(skip)]
     NoClip,
-    // TODO: text and border-area are supposed to combine in backgrounds-4...
-    #[cfg(feature = "gecko")]
+    // TODO: text and border-area are supposed to combine in backgrounds-4. Servo does not parse
+    // the combined value yet; the single keywords are exposed for both engines.
     Text,
-    #[parse(condition = "background_clip_border_area_enabled")]
     #[value_info(skip)]
     BorderArea,
 }
@@ -241,7 +235,6 @@ impl BackgroundClip {
             Self::ViewBox => ClipValidity::MASK,
             #[cfg(feature = "gecko")]
             Self::NoClip => ClipValidity::MASK,
-            #[cfg(feature = "gecko")]
             Self::Text => ClipValidity::BACKGROUND,
             Self::BorderArea => ClipValidity::BACKGROUND,
         }
@@ -249,10 +242,10 @@ impl BackgroundClip {
 
     /// Parse the value of the `background-clip` property.
     pub fn parse_for_background(
-        context: &ParserContext,
+        _context: &ParserContext,
         input: &mut Parser,
     ) -> Result<Self, ParseError> {
-        let clip = Self::parse(context, input)?;
+        let clip = Self::parse(input)?;
         if !clip.validity().intersects(ClipValidity::BACKGROUND) {
             return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
         }
@@ -260,8 +253,8 @@ impl BackgroundClip {
     }
 
     /// Parse the value of the `mask-clip` property.
-    pub fn parse_for_mask(context: &ParserContext, input: &mut Parser) -> Result<Self, ParseError> {
-        let clip = Self::parse(context, input)?;
+    pub fn parse_for_mask(_context: &ParserContext, input: &mut Parser) -> Result<Self, ParseError> {
+        let clip = Self::parse(input)?;
         if !clip.validity().intersects(ClipValidity::MASK) {
             return Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError));
         }
