@@ -23,7 +23,7 @@ use crate::values::specified::font::{
 use crate::values::specified::length::{FontBaseSize, LineHeightBase};
 use crate::values::CSSInteger;
 use crate::Atom;
-use cssparser::{match_ignore_ascii_case, serialize_identifier, CssStringWriter, Parser};
+use cssparser::{match_ignore_ascii_case, serialize_identifier, CssStringWriter, Parser, Token};
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use num_traits::abs;
 use num_traits::cast::AsPrimitive;
@@ -547,35 +547,113 @@ impl FamilyName {
     }
 }
 
+impl FamilyName {
+    /// Returns whether this name can be serialized as an unquoted sequence of
+    /// identifiers without changing its meaning.
+    ///
+    /// A quoted family name is normalized to the unquoted form when it is
+    /// already a valid `<family-name>` ident sequence, matching Firefox. Names
+    /// that would tokenize as something else, or that the parser would
+    /// reinterpret as a generic family or a CSS-wide keyword, stay quoted.
+    /// See <https://github.com/w3c/csswg-drafts/issues/5846>.
+    fn can_serialize_as_identifiers(&self) -> bool {
+        let name = self.name.as_ref();
+        // Tokenize the name and reconstruct it with single spaces between
+        // identifiers. `Parser::next` skips whitespace, so a mismatch catches
+        // leading/trailing/consecutive spaces, anything that needs escaping,
+        // and non-`ident` tokens (e.g. a name that starts with a digit).
+        let mut parser = Parser::new(name);
+        let mut reconstructed = String::with_capacity(name.len());
+        let mut first = true;
+        loop {
+            match parser.next() {
+                Ok(token) => match *token {
+                    Token::Ident(ref ident) => {
+                        if !first {
+                            reconstructed.push(' ');
+                        }
+                        first = false;
+                        reconstructed.push_str(ident.as_ref());
+                    },
+                    _ => return false,
+                },
+                Err(_) => break,
+            }
+        }
+        if first || reconstructed != name {
+            return false;
+        }
+        // A leading generic family keyword would be consumed as a generic (and
+        // then leave trailing input), and a name that is itself a CSS-wide
+        // keyword is only valid alone, so neither may be serialized unquoted.
+        let first_ident = name.split(' ').next().unwrap_or_default();
+        if is_generic_family_keyword(first_ident) || is_css_wide_keyword(name) {
+            return false;
+        }
+        true
+    }
+
+    fn to_css_identifiers<W>(&self, dest: &mut CssWriter<W>) -> fmt::Result
+    where
+        W: fmt::Write,
+    {
+        let mut first = true;
+        for ident in self.name.to_string().split(' ') {
+            if first {
+                first = false;
+            } else {
+                dest.write_char(' ')?;
+            }
+            debug_assert!(
+                !ident.is_empty(),
+                "Family name with leading, \
+                 trailing, or consecutive white spaces should \
+                 have been marked quoted by the parser"
+            );
+            serialize_identifier(ident, dest)?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether `ident` is a generic family keyword (case-insensitively) that the
+/// parser would consume as a `<generic-family>` rather than a family name.
+fn is_generic_family_keyword(ident: &str) -> bool {
+    match_ignore_ascii_case! { ident,
+        "serif" | "sans-serif" | "monospace" | "-moz-fixed" | "cursive" | "fantasy" |
+        "system-ui" | "math" | "ui-serif" | "ui-sans-serif" | "ui-monospace" | "ui-rounded" => true,
+        _ => false,
+    }
+}
+
+/// Whether `name` is a CSS-wide keyword (case-insensitively), which is only
+/// valid as the sole value and must be quoted when used as a family name.
+fn is_css_wide_keyword(name: &str) -> bool {
+    match_ignore_ascii_case! { name,
+        "inherit" | "initial" | "unset" | "revert" | "revert-layer" | "revert-rule" |
+        "default" => true,
+        _ => false,
+    }
+}
+
 impl ToCss for FamilyName {
     fn to_css<W>(&self, dest: &mut CssWriter<W>) -> fmt::Result
     where
         W: fmt::Write,
     {
         match self.syntax {
+            // Normalize a quoted name to the unquoted form when it is a valid
+            // ident sequence, so `font-family: "New Century Schoolbook"` and
+            // `font-family: New Century Schoolbook` serialize identically.
+            FontFamilyNameSyntax::Quoted if self.can_serialize_as_identifiers() => {
+                self.to_css_identifiers(dest)
+            },
             FontFamilyNameSyntax::Quoted => {
                 dest.write_char('"')?;
                 write!(CssStringWriter::new(dest), "{}", self.name)?;
                 dest.write_char('"')
             },
-            FontFamilyNameSyntax::Identifiers => {
-                let mut first = true;
-                for ident in self.name.to_string().split(' ') {
-                    if first {
-                        first = false;
-                    } else {
-                        dest.write_char(' ')?;
-                    }
-                    debug_assert!(
-                        !ident.is_empty(),
-                        "Family name with leading, \
-                         trailing, or consecutive white spaces should \
-                         have been marked quoted by the parser"
-                    );
-                    serialize_identifier(ident, dest)?;
-                }
-                Ok(())
-            },
+            FontFamilyNameSyntax::Identifiers => self.to_css_identifiers(dest),
         }
     }
 }
@@ -727,7 +805,8 @@ impl Parse for SingleFontFamily {
             //  The keywords ‘initial’ and ‘default’ are reserved for future use
             //  and must also be quoted when used as font names.
             //  UAs must not consider these keywords as matching the <family-name> type."
-            "inherit" | "initial" | "unset" | "revert" | "default" => true,
+            "inherit" | "initial" | "unset" | "revert" | "revert-layer" | "revert-rule" |
+            "default" => true,
             _ => false,
         };
 
