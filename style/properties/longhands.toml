@@ -2106,9 +2106,9 @@ affects = "overflow"
 type = "TransformBox"
 initial = "computed::TransformBox::ViewBox"
 struct = "box"
-engine = "gecko"
 spec = "https://drafts.csswg.org/css-transforms/#transform-box"
 animation_type = "discrete"
+servo_restyle_damage = "recalculate_overflow"
 affects = "overflow"
 
 [transform-origin]
