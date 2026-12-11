@@ -413,6 +413,11 @@ where
         &mut attribute_tracker,
     );
 
+    cascade.note_author_specified_border_background(
+        &mut context,
+        &declarations.longhand_declarations,
+    );
+
     context.builder.attribute_references = attribute_tracker.finalize();
 
     cascade.finished_applying_properties(&mut context.builder);
@@ -1242,6 +1247,50 @@ impl<'a> Cascade<'a> {
             &mut *context.tree_counting_caches.borrow_mut(),
         );
         context.builder.visited_style = Some(style);
+    }
+
+    /// When the reset properties are reused from the rule cache, the late
+    /// border/background declarations are not applied (and thus not recorded in
+    /// `author_specified`). Recover the author-specified signal directly from
+    /// the declarations so that `HAS_AUTHOR_SPECIFIED_BORDER_BACKGROUND` is
+    /// still correct when an author declaration happens to compute to the same
+    /// value as the cached style (CSS UI 4 §7.2 disabling properties).
+    fn note_author_specified_border_background(
+        &self,
+        context: &mut computed::Context,
+        longhand_declarations: &[Declaration],
+    ) {
+        let writing_mode = context.builder.writing_mode;
+        let border_background = LonghandIdSet::border_background_properties();
+        for declaration in longhand_declarations {
+            if !declaration
+                .priority
+                .cascade_level()
+                .origin()
+                .is_author_origin()
+            {
+                continue;
+            }
+            // CSS-wide keywords (`revert`, `unset`, `initial`, …) don't count as
+            // author-specified values for the disabling properties.
+            if declaration.decl.get_css_wide_keyword().is_some() {
+                continue;
+            }
+            let Some(longhand_id) = declaration.decl.id().as_longhand() else {
+                continue;
+            };
+            let longhand_id = if longhand_id.is_logical() {
+                longhand_id.to_physical(writing_mode)
+            } else {
+                longhand_id
+            };
+            if border_background.contains(longhand_id) {
+                context
+                    .builder
+                    .add_flags(ComputedValueFlags::HAS_AUTHOR_SPECIFIED_BORDER_BACKGROUND);
+                return;
+            }
+        }
     }
 
     fn finished_applying_properties(&self, builder: &mut StyleBuilder) {
