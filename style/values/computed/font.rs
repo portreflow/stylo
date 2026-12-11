@@ -547,35 +547,115 @@ impl FamilyName {
     }
 }
 
+/// Whether `ident` is a keyword the parser would consume as a
+/// `<generic-family>` rather than as a `<family-name>`.
+fn is_generic_family_keyword(ident: &str) -> bool {
+    match_ignore_ascii_case! { ident,
+        "serif" | "sans-serif" | "monospace" | "-moz-fixed" | "cursive" | "fantasy" |
+        "system-ui" | "math" | "ui-serif" | "ui-sans-serif" | "ui-monospace" | "ui-rounded" => true,
+        _ => false,
+    }
+}
+
+/// Whether `ident` is a CSS-wide keyword. These are only valid as the sole
+/// value of the property and must be quoted when used as a family name.
+fn is_css_wide_keyword(ident: &str) -> bool {
+    match_ignore_ascii_case! { ident,
+        "inherit" | "initial" | "unset" | "revert" | "revert-layer" | "revert-rule" |
+        "default" => true,
+        _ => false,
+    }
+}
+
+fn is_ident_start(c: char) -> bool {
+    c == '_' || c.is_ascii_alphabetic() || c >= '\u{80}'
+}
+
+fn is_ident_continue(c: char) -> bool {
+    is_ident_start(c) || c.is_ascii_digit() || c == '-'
+}
+
+/// Whether `token` is a single CSS identifier with no escapes. The parser has
+/// already resolved string escapes, so a literal backslash here would need
+/// escaping again on output and the name is left quoted instead.
+fn is_ident(token: &str) -> bool {
+    let mut chars = token.chars();
+    let first = match chars.next() {
+        Some(c) => c,
+        None => return false,
+    };
+    match first {
+        '-' => match chars.next() {
+            Some(c) if c == '-' || is_ident_start(c) => {},
+            _ => return false,
+        },
+        c if is_ident_start(c) => {},
+        _ => return false,
+    }
+    chars.all(is_ident_continue)
+}
+
+/// Whether a quoted family name can be written unquoted without changing how
+/// it parses: a non-empty, single-space-separated sequence of identifiers whose
+/// first identifier is neither a generic family nor a CSS-wide keyword.
+///
+/// This is a plain string check rather than a tokenize-and-reserialize pass so
+/// that serialization does not pay for a second parse.
+fn can_serialize_unquoted(name: &str) -> bool {
+    let mut tokens = name.split(' ');
+    let first = match tokens.next() {
+        Some(token) if !token.is_empty() => token,
+        _ => return false,
+    };
+    if is_generic_family_keyword(first) || is_css_wide_keyword(first) {
+        return false;
+    }
+    if !is_ident(first) {
+        return false;
+    }
+    tokens.all(|token| !token.is_empty() && is_ident(token))
+}
+
+fn serialize_ident_sequence<W>(name: &str, dest: &mut CssWriter<W>) -> fmt::Result
+where
+    W: fmt::Write,
+{
+    let mut first = true;
+    for ident in name.split(' ') {
+        if first {
+            first = false;
+        } else {
+            dest.write_char(' ')?;
+        }
+        debug_assert!(
+            !ident.is_empty(),
+            "Family name with leading, \
+             trailing, or consecutive white spaces should \
+             have been marked quoted by the parser"
+        );
+        serialize_identifier(ident, dest)?;
+    }
+    Ok(())
+}
+
 impl ToCss for FamilyName {
     fn to_css<W>(&self, dest: &mut CssWriter<W>) -> fmt::Result
     where
         W: fmt::Write,
     {
         match self.syntax {
+            // Normalize a quoted name to the unquoted form when it already is a
+            // valid `<family-name>` ident sequence, matching Firefox. See
+            // <https://github.com/w3c/csswg-drafts/issues/5846>.
+            FontFamilyNameSyntax::Quoted if can_serialize_unquoted(&self.name) => {
+                serialize_ident_sequence(&self.name, dest)
+            },
             FontFamilyNameSyntax::Quoted => {
                 dest.write_char('"')?;
                 write!(CssStringWriter::new(dest), "{}", self.name)?;
                 dest.write_char('"')
             },
-            FontFamilyNameSyntax::Identifiers => {
-                let mut first = true;
-                for ident in self.name.to_string().split(' ') {
-                    if first {
-                        first = false;
-                    } else {
-                        dest.write_char(' ')?;
-                    }
-                    debug_assert!(
-                        !ident.is_empty(),
-                        "Family name with leading, \
-                         trailing, or consecutive white spaces should \
-                         have been marked quoted by the parser"
-                    );
-                    serialize_identifier(ident, dest)?;
-                }
-                Ok(())
-            },
+            FontFamilyNameSyntax::Identifiers => serialize_ident_sequence(&self.name, dest),
         }
     }
 }
