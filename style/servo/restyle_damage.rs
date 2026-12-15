@@ -68,12 +68,13 @@ impl ServoRestyleDamage {
 
         let mut damage = compute_damage(old, new);
 
-        // `appearance` changes which UA widget chrome is generated (the decoration
-        // is part of the box tree), and so does the author-origin
-        // disabling-property signal from CSS UI 4 §7.2. The generic damage
-        // computation only sees that the affected properties are paint-only (or
-        // unchanged), so force a layout pass and let `compute_layout_damage`
-        // request the box-tree rebuild.
+        // The author-origin disabling-property signal from CSS UI 4 §7.2 changes
+        // whether the UA widget chrome is generated, but it lives in the style
+        // flags rather than in any style struct, so `compute_damage` cannot see
+        // it. Force a layout pass (the box-tree rebuild comes from
+        // `compute_layout_damage`) when the signal flips on a widget. A change
+        // in `appearance` itself is already a `rebuild_box` property and is
+        // covered by `compute_damage`.
         {
             use crate::computed_value_flags::ComputedValueFlags;
             use crate::values::computed::Appearance;
@@ -95,17 +96,13 @@ impl ServoRestyleDamage {
                         Appearance::MenulistButton
                 )
             };
-            let old_appearance = old.get_box().appearance;
-            let new_appearance = new.get_box().appearance;
             let border_background =
                 ComputedValueFlags::HAS_AUTHOR_SPECIFIED_BORDER_BACKGROUND;
-            let appearance_changed = old_appearance != new_appearance &&
-                (is_widget_appearance(old_appearance) || is_widget_appearance(new_appearance));
             let disabling_properties_changed =
                 old.flags.contains(border_background) != new.flags.contains(border_background) &&
-                    (is_widget_appearance(old_appearance) ||
-                        is_widget_appearance(new_appearance));
-            if appearance_changed || disabling_properties_changed {
+                    (is_widget_appearance(old.get_box().appearance) ||
+                        is_widget_appearance(new.get_box().appearance));
+            if disabling_properties_changed {
                 damage |= ServoRestyleDamage::RELAYOUT;
             }
         }
