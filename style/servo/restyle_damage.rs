@@ -67,6 +67,46 @@ impl ServoRestyleDamage {
         }
 
         let mut damage = compute_damage(old, new);
+
+        // The author-origin disabling-property signal from CSS UI 4 §7.2 changes
+        // whether the UA widget chrome is generated, but it lives in the style
+        // flags rather than in any style struct, so `compute_damage` cannot see
+        // it. Force a layout pass (the box-tree rebuild comes from
+        // `compute_layout_damage`) when the signal flips on a widget. A change
+        // in `appearance` itself is already a `rebuild_box` property and is
+        // covered by `compute_damage`.
+        {
+            use crate::computed_value_flags::ComputedValueFlags;
+            use crate::values::computed::Appearance;
+
+            let is_widget_appearance = |appearance: Appearance| {
+                matches!(
+                    appearance,
+                    Appearance::Auto |
+                        Appearance::Searchfield |
+                        Appearance::Textarea |
+                        Appearance::Checkbox |
+                        Appearance::Radio |
+                        Appearance::Menulist |
+                        Appearance::Listbox |
+                        Appearance::Meter |
+                        Appearance::ProgressBar |
+                        Appearance::Button |
+                        Appearance::Textfield |
+                        Appearance::MenulistButton
+                )
+            };
+            let border_background =
+                ComputedValueFlags::HAS_AUTHOR_SPECIFIED_BORDER_BACKGROUND;
+            let disabling_properties_changed =
+                old.flags.contains(border_background) != new.flags.contains(border_background) &&
+                    (is_widget_appearance(old.get_box().appearance) ||
+                        is_widget_appearance(new.get_box().appearance));
+            if disabling_properties_changed {
+                damage |= ServoRestyleDamage::RELAYOUT;
+            }
+        }
+
         if damage.contains(ServoRestyleDamage::RELAYOUT) {
             damage |= E::compute_layout_damage(old, new);
         }
