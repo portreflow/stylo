@@ -1546,7 +1546,19 @@ impl<'i> DeclarationParserState<'i> {
         let id = match PropertyId::parse(&name, context) {
             Ok(id) => id,
             Err(..) => {
-                return Err(ParseError::custom(StyleParseErrorKind::UnknownProperty));
+                #[cfg(feature = "servo")]
+                {
+                    if name.eq_ignore_ascii_case("-webkit-appearance") {
+                        PropertyId::parse_unchecked(&name, context.use_counters)
+                            .map_err(|_| ParseError::custom(StyleParseErrorKind::UnknownProperty))?
+                    } else {
+                        return Err(ParseError::custom(StyleParseErrorKind::UnknownProperty));
+                    }
+                }
+                #[cfg(not(feature = "servo"))]
+                {
+                    return Err(ParseError::custom(StyleParseErrorKind::UnknownProperty));
+                }
             },
         };
         if context.error_reporting_enabled() {

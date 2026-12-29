@@ -966,6 +966,7 @@ pub trait TElement:
     fn query_container_size(
         &self,
         display: &Display,
+        style: &ComputedValues,
     ) -> euclid::default::Size2D<Option<app_units::Au>>;
 
     /// Returns true if the element has all of specified selector flags.

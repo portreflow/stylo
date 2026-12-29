@@ -16,9 +16,7 @@ use crate::properties::longhands::{
     contain::computed_value::T as Contain, container_type::computed_value::T as ContainerType,
     content_visibility::computed_value::T as ContentVisibility,
 };
-#[cfg(feature = "gecko")]
-use crate::properties::LonghandId;
-use crate::properties::{ComputedValues, LonghandIdSet, StyleBuilder};
+use crate::properties::{ComputedValues, LonghandId, LonghandIdSet, StyleBuilder};
 use crate::values::computed::position::{
     PositionTryFallbacksTryTactic, PositionTryFallbacksTryTacticKeyword, TryTacticAdjustment,
 };
@@ -769,8 +767,11 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
     /// the computed value of 'line-height' is 'normal'.
     ///
     /// https://github.com/w3c/csswg-drafts/issues/3257
-    fn adjust_for_appearance<E>(&mut self, element: Option<E>)
-    where
+    fn adjust_for_appearance<E>(
+        &mut self,
+        element: Option<E>,
+        author_specified_properties: &LonghandIdSet,
+    ) where
         E: TElement,
     {
         use crate::properties::longhands::appearance::computed_value::T as Appearance;
@@ -797,6 +798,26 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
             self.style
                 .mutate_font()
                 .set_line_height(LineHeight::normal());
+        }
+
+        // Combobox `<select>` elements ignore the `line-height` property. Servo
+        // does not implement `appearance: menulist` yet, so apply the same rule
+        // directly to HTML `<select>` elements.
+        #[cfg(feature = "servo")]
+        {
+            if self.style.pseudo.is_some()
+                || author_specified_properties.contains(LonghandId::Appearance)
+                || self.style.get_font().clone_line_height() == LineHeight::normal()
+            {
+                return;
+            }
+            let is_html_select_element =
+                element.is_some_and(|e| e.is_html_element() && e.local_name() == &*atom!("select"));
+            if is_html_select_element {
+                self.style
+                    .mutate_font()
+                    .set_line_height(LineHeight::normal());
+            }
         }
     }
 
@@ -1077,7 +1098,7 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
         self.adjust_for_writing_mode(layout_parent_style);
         #[cfg(feature = "gecko")]
         self.adjust_for_ruby(element);
-        self.adjust_for_appearance(element);
+        self.adjust_for_appearance(element, author_specified_properties);
         #[cfg(feature = "gecko")]
         self.adjust_for_marker_pseudo(author_specified_properties);
         if !try_tactic.is_empty() {

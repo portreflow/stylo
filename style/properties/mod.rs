@@ -913,7 +913,14 @@ impl PropertyDeclaration {
         input: &mut Parser,
     ) -> Result<(), ParseError> {
         assert!(declarations.is_empty());
-        debug_assert!(id.allowed_in(context), "{:?}", id);
+        debug_assert!(
+            id.allowed_in(context) ||
+                (cfg!(feature = "servo") &&
+                    id.non_custom_id()
+                        .is_some_and(|id| id.name() == "-webkit-appearance")),
+            "{:?}",
+            id
+        );
         input.skip_whitespace();
 
         let start = input.state();
